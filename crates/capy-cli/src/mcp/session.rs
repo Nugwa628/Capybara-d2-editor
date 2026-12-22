@@ -54,6 +54,7 @@ pub(crate) struct Session {
 
 mod extra;
 mod grep;
+mod txt;
 mod tiles;
 
 const LAYER_NAMES: [&str; 7] = [
@@ -364,6 +365,8 @@ impl Session {
             "list_own_tiles" => self.list_own_tiles(args),
             "inspect_tile" => self.inspect_tile(args),
             "mpq_grep" => self.mpq_grep(args),
+            "txt_columns" => self.txt_columns(args),
+            "txt_query" => self.txt_query(args),
             other => Err(format!("Unknown tool {other:?}.")),
         }
     }
@@ -1304,6 +1307,9 @@ pub(crate) fn tools_json() -> Value {
         a.extend(more);
     }
     if let (Some(a), Value::Array(more)) = (all.as_array_mut(), grep::tools_json()) {
+        a.extend(more);
+    }
+    if let (Some(a), Value::Array(more)) = (all.as_array_mut(), txt::tools_json()) {
         a.extend(more);
     }
     all
