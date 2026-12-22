@@ -53,6 +53,7 @@ pub(crate) struct Session {
 }
 
 mod extra;
+mod grep;
 mod tiles;
 
 const LAYER_NAMES: [&str; 7] = [
@@ -362,6 +363,7 @@ impl Session {
             "new_dt1" => self.new_dt1(args),
             "list_own_tiles" => self.list_own_tiles(args),
             "inspect_tile" => self.inspect_tile(args),
+            "mpq_grep" => self.mpq_grep(args),
             other => Err(format!("Unknown tool {other:?}.")),
         }
     }
@@ -1299,6 +1301,9 @@ fn fail_text(f: crate::Fail) -> String {
 pub(crate) fn tools_json() -> Value {
     let mut all = base_tools_json();
     if let (Some(a), Value::Array(more)) = (all.as_array_mut(), tiles::tools_json()) {
+        a.extend(more);
+    }
+    if let (Some(a), Value::Array(more)) = (all.as_array_mut(), grep::tools_json()) {
         a.extend(more);
     }
     all
