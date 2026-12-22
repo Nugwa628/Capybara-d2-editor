@@ -55,6 +55,7 @@ pub(crate) struct Session {
 mod extra;
 mod grep;
 mod txt;
+mod tbl;
 mod tiles;
 
 const LAYER_NAMES: [&str; 7] = [
@@ -367,6 +368,8 @@ impl Session {
             "mpq_grep" => self.mpq_grep(args),
             "txt_columns" => self.txt_columns(args),
             "txt_query" => self.txt_query(args),
+            "tbl_lookup" => self.tbl_lookup(args),
+            "tbl_search" => self.tbl_search(args),
             other => Err(format!("Unknown tool {other:?}.")),
         }
     }
@@ -1310,6 +1313,9 @@ pub(crate) fn tools_json() -> Value {
         a.extend(more);
     }
     if let (Some(a), Value::Array(more)) = (all.as_array_mut(), txt::tools_json()) {
+        a.extend(more);
+    }
+    if let (Some(a), Value::Array(more)) = (all.as_array_mut(), tbl::tools_json()) {
         a.extend(more);
     }
     all
