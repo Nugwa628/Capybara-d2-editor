@@ -56,6 +56,7 @@ mod extra;
 mod grep;
 mod txt;
 mod tbl;
+mod diag;
 mod tiles;
 
 const LAYER_NAMES: [&str; 7] = [
@@ -370,6 +371,8 @@ impl Session {
             "txt_query" => self.txt_query(args),
             "tbl_lookup" => self.tbl_lookup(args),
             "tbl_search" => self.tbl_search(args),
+            "analyze_crash_log" => self.analyze_crash_log(args),
+            "check_compat" => self.check_compat(args),
             other => Err(format!("Unknown tool {other:?}.")),
         }
     }
@@ -1316,6 +1319,9 @@ pub(crate) fn tools_json() -> Value {
         a.extend(more);
     }
     if let (Some(a), Value::Array(more)) = (all.as_array_mut(), tbl::tools_json()) {
+        a.extend(more);
+    }
+    if let (Some(a), Value::Array(more)) = (all.as_array_mut(), diag::tools_json()) {
         a.extend(more);
     }
     all
