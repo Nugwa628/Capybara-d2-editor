@@ -52,14 +52,14 @@ pub(crate) struct Session {
     open: Option<Open>,
 }
 
+mod diag;
 mod extra;
 mod grep;
-mod txt;
-mod tbl;
-mod diag;
 mod inspect;
 mod sprite;
+mod tbl;
 mod tiles;
+mod txt;
 
 const LAYER_NAMES: [&str; 7] = [
     "floor1", "floor2", "wall1", "wall2", "wall3", "wall4", "shadow",
