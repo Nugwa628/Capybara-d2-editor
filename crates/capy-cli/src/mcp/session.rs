@@ -58,6 +58,7 @@ mod txt;
 mod tbl;
 mod diag;
 mod inspect;
+mod sprite;
 mod tiles;
 
 const LAYER_NAMES: [&str; 7] = [
@@ -375,6 +376,8 @@ impl Session {
             "analyze_crash_log" => self.analyze_crash_log(args),
             "check_compat" => self.check_compat(args),
             "inspect_d2_file" => self.inspect_d2_file(args),
+            "inspect_sprite" => self.inspect_sprite(args),
+            "render_sprite" => self.render_sprite(args),
             other => Err(format!("Unknown tool {other:?}.")),
         }
     }
@@ -1327,6 +1330,9 @@ pub(crate) fn tools_json() -> Value {
         a.extend(more);
     }
     if let (Some(a), Value::Array(more)) = (all.as_array_mut(), inspect::tools_json()) {
+        a.extend(more);
+    }
+    if let (Some(a), Value::Array(more)) = (all.as_array_mut(), sprite::tools_json()) {
         a.extend(more);
     }
     all
