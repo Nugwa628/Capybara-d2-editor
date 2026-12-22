@@ -6,13 +6,15 @@
 //! are read-only towards game data and write only `--out` targets,
 //! `capybara\cache\` and, on a clean folder, the default profiles in
 //! `capybara\profiles\` (the same first-run seeding the GUI does,
-//! [`d2_assets::installs::seed_default_profiles`]).
+//! [`d2_assets::installs::seed_default_profiles`]). `mpq` and `mcp` without
+//! `--profile` leave the `capybara\` folder alone.
 
 mod args;
 mod help;
 mod index_cmd;
 mod maps_cmd;
 pub mod mcp;
+mod mpq_cmd;
 mod names;
 mod overrides;
 mod profiles;
@@ -23,7 +25,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use args::Command;
+use args::{Command, SourceArg};
 use d2_assets::installs::{InstallSearch, seed_default_profiles};
 
 /// Folder name next to the executable.
@@ -101,12 +103,12 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
     // Decide "is this a verb" before touching the filesystem or environment.
     let needs_root = match args::parse(args) {
         Ok(None) => return None,
-        Ok(Some(Command::Help(_))) | Err(_) => false,
-        Ok(Some(_)) => true,
+        Ok(Some(command)) => command.uses_home(),
+        Err(_) => false,
     };
     let root = match capybara_root() {
         Ok(root) => root,
-        // Help and usage errors never look at the folder.
+        // Help, usage errors and standalone archive reads never look at it.
         Err(_) if !needs_root => PathBuf::new(),
         Err(e) => {
             eprintln!("error: cannot locate the capybara folder: {e}");
@@ -134,7 +136,7 @@ pub fn run_in(
 }
 
 /// [`run_in`] with the install search injected: `installs` is called only
-/// when a verb other than `help` finds no profile in `capybara\profiles\`,
+/// when a verb that uses profiles finds none in `capybara\profiles\`,
 /// and the default profiles are then seeded from what it returns
 /// ([`seed_default_profiles`]), each file written reported as a `note:` on
 /// `err`. A failed seeding is a warning; the verb still runs.
@@ -155,7 +157,7 @@ pub fn run_in_with(
         }
     };
     let mut ctx = Ctx { root, out, err };
-    if !matches!(command, Command::Help(_)) {
+    if command.uses_home() {
         seed_profiles(&mut ctx, installs);
     }
     let result = dispatch(&mut ctx, command);
@@ -198,21 +200,31 @@ fn dispatch(ctx: &mut Ctx<'_>, command: Command) -> CmdResult {
         Command::IndexBuild { profile } => index_cmd::build(ctx, &profile),
         Command::MapsList { profile, filter } => maps_cmd::list(ctx, &profile, filter.as_deref()),
         Command::ProfilesList => profiles::list(ctx),
-        Command::Mcp { profile } => mcp_cmd(ctx, &profile),
+        Command::Mcp { from } => mcp_cmd(ctx, from.as_ref()),
+        Command::Mpq(a) => mpq_cmd::run(ctx, &a),
         Command::Help(verb) => help::print(ctx, verb.as_deref()),
     }
 }
 
 /// `mcp`: serves MCP on stdin/stdout until stdin closes.
-fn mcp_cmd(ctx: &mut Ctx<'_>, profile_arg: &std::ffi::OsString) -> CmdResult {
-    let profile = profiles::load(ctx, profile_arg)?;
+fn mcp_cmd(ctx: &mut Ctx<'_>, from: Option<&SourceArg>) -> CmdResult {
     let stdin = std::io::stdin();
-    let root = ctx.root.clone();
-    mcp::serve(root, profile, &mut stdin.lock(), ctx.out)
-        .map_err(|e| Fail::Runtime(format!("mcp: {e}")))
+    let served = match from {
+        Some(SourceArg::Profile(arg)) => {
+            let profile = profiles::load(ctx, arg)?;
+            mcp::serve(ctx.root.clone(), profile, &mut stdin.lock(), ctx.out)
+        }
+        Some(SourceArg::Mpq(path)) => {
+            mcp::serve_mpq(Some(path.clone()), &mut stdin.lock(), ctx.out)
+        }
+        None => mcp::serve_mpq(None, &mut stdin.lock(), ctx.out),
+    };
+    served.map_err(|e| Fail::Runtime(format!("mcp: {e}")))
 }
 
 #[cfg(test)]
 mod fuzz_tests;
+#[cfg(test)]
+mod mpq_tests;
 #[cfg(test)]
 mod tests;

@@ -1723,6 +1723,7 @@ dependencies = [
 name = "capy-cli"
 version = "1.3.0"
 dependencies = [
+ "bzip2",
  "capy-edit",
  "capy-history",
  "capy-index",
@@ -1731,6 +1732,7 @@ dependencies = [
  "capy-sprite",
  "d2-assets",
  "d2-formats",
+ "flate2",
  "proptest",
  "serde",
  "serde_json",

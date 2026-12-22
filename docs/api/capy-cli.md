@@ -52,12 +52,14 @@ render <map> --profile <id|path.toml> [--lvltype N [--def N]] [--zoom 1:N] [--ga
 index status|build --profile <id>          (build shows a text progress line)
 maps list --profile <id> [--filter S]      (one game path per line, with the MapCatalog source)
 profiles list                              (id, version 1.13c|1.14d|d2r, name; tab-separated)
+mpq info|list|stat|read|extract            (--mpq <file> | --profile <id>; see below)
 help [verb]                                (also --help, -h, /? as the first argument)
 ```
 Profiles resolve by id from `capybara\profiles\<id>.toml`, or a TOML path.
 Writes only `--out` targets, `capybara\cache\` and the first-run profiles.
 
-**First run.** Before every verb except `help`, when `capybara\profiles\` holds
+**First run.** Before every verb that uses profiles (not `help`, `mpq --mpq`
+or `mcp` without `--profile`: `Command::uses_home`), when `capybara\profiles\` holds
 no `*.toml`, the CLI calls `d2_assets::installs::seed_default_profiles` (the
 GUI's first-run seeding: default locations + read-only registry lookup) and
 prints `note: wrote default profile <file>` on stderr per file written. A
@@ -79,12 +81,45 @@ condition (I/O, a profile that will not open, a map whose tile set cannot be
 found without `--lvltype`, render or write failure); 2 usage error only (bad,
 missing, unknown or repeated flags, bad values, unknown verb for `help`).
 
+## `mpq` verb
+
+```
+mpq info                 (--mpq <file.mpq> | --profile <id|path.toml>)
+mpq list                 (...) [--filter S] [--limit N]
+mpq stat <path>          (...)
+mpq read <path>          (...) [--layer <name|index>]
+mpq extract <path>       (...) [--layer <name|index>] --out <file>
+```
+
+Exactly one source; `--layer` only with `--profile`; flags a subcommand does
+not take are usage errors. `--mpq` needs no `capybara\` folder. `list` uses
+the archive's `(listfile)` (none: a note on stderr, exit 0) or, with a
+profile, `names::known_names`. `read` writes only the file's bytes to stdout.
+`stat` of a missing file exits 1.
+
+The logic is in `mpq_cmd.rs`, shared with the MCP tools. `write_extracted`
+resolves links and `..` in the target first, then refuses the archive being
+read and everything inside `protected_dirs` (each layer's folder, the saves
+folder included).
+
 ## `mcp` verb (P13)
 
-`mcp --profile <id|path.toml>` serves MCP (JSON-RPC 2.0, one message per
-line, protocol versions 2025-06-18 / 2025-03-26 / 2024-11-05) on stdin/stdout:
-`initialize`, `ping`, `tools/list`, `tools/call`. `capy_cli::mcp::serve(root,
-profile, &mut input, &mut output)` is the testable entry point. Tools:
+`mcp [--profile <id|path.toml> | --mpq <file.mpq>]` serves MCP (JSON-RPC 2.0,
+one message per line, protocol versions 2025-06-18 / 2025-03-26 / 2024-11-05)
+on stdin/stdout: `initialize`, `ping`, `tools/list`, `tools/call`. The
+testable entry points are `capy_cli::mcp::serve(root, profile, &mut input,
+&mut output)` (map and MPQ tools) and `capy_cli::mcp::serve_mpq(default_mpq,
+&mut input, &mut output)` (MPQ tools only; a default archive that does not
+open is an error).
+
+MPQ tools (`mcp/mpq.rs`): `mpq_info mpq_list mpq_stat mpq_read mpq_extract`.
+Each reads its `mpq` argument, else the server's `--mpq`, else the profile's
+layers. Up to 8 archives stay open per server, reopened when their size or
+modification time changes. The profile's name list is cached until a map tool
+runs. The profile session opens only when a call needs it, so a call naming
+`mpq` works without it. Arguments and limits: `docs/cli.md`.
+
+Map tools (profile only):
 `list_maps open_map new_map map_info get_cells paint set_cell copy_area
 find_replace reroll resize_map set_cell_flags list_objects add_object
 edit_objects undo redo check_map render_map save_map` (more below). One map is open at a

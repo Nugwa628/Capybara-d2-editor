@@ -16,11 +16,15 @@ CapybarasD2Editor.exe <verb> [options]
 | [`index`](#index) | Show or build a profile's asset index |
 | [`maps`](#maps) | List a profile's maps |
 | [`profiles`](#profiles) | List the profiles |
+| [`mpq`](#mpq) | List, inspect, read and extract files of MPQ archives |
+| [`mcp`](#mcp) | Serve map-editing and MPQ tools to an AI assistant |
 | [`help`](#help) | Show help, for all verbs or one |
 
 All verbs only read game data. They write only the `--out` file you name,
 files in `capybara\cache\` and, the first time on a clean folder, the
-default profiles in `capybara\profiles\` (see below). They read the
+default profiles in `capybara\profiles\` (see below); `mcp` also saves maps
+and tiles into `capybara\saves\`. `mpq ... --mpq` and `mcp` without
+`--profile` don't use the `capybara\` folder at all. They read the
 editor's `capybara\config.toml` (for map overrides) but never change it.
 
 ## General rules
@@ -53,8 +57,8 @@ saved in the editor are used here too.
 
 ### First run without the editor
 
-You don't have to start the editor before using the CLI. When a verb other
-than `help` finds no profile in `capybara\profiles\`, it first writes the
+You don't have to start the editor before using the CLI. When a verb that
+uses profiles finds no profile in `capybara\profiles\`, it first writes the
 same default profiles the editor writes on its first start, and prints a
 `note: wrote default profile <file>` line on stderr for each:
 
@@ -62,7 +66,7 @@ same default profiles the editor writes on its first start, and prints a
   `C:\Program Files (x86)\Diablo II`, or else in the folder the Diablo II
   registry key names (`InstallPath`, read only) when that folder holds
   `d2data.mpq` and `d2exp.mpq`;
-- `mxl.toml` for Median XL when it is found in an auto-detected folder.
+- a Median XL profile when it is found in an auto-detected folder.
 
 Installs that aren't found get no profile; add your own `.toml` to
 `capybara\profiles\` (or use the editor's "Add game install...") for them.
@@ -209,7 +213,7 @@ Render a map file from disk with an explicit LvlType and Def, floors and
 walls only (no objects):
 
 ```
-CapybarasD2Editor.exe render C:\work\mymap.ds1 --profile mxl --lvltype 2 --def 40 --layers floors,walls --out mymap.png
+CapybarasD2Editor.exe render C:\work\mymap.ds1 --profile vanilla --lvltype 2 --def 40 --layers floors,walls --out mymap.png
 ```
 
 ---
@@ -244,8 +248,8 @@ index build  --profile <id|path.toml>
 ### Example
 
 ```
-CapybarasD2Editor.exe index status --profile mxl
-CapybarasD2Editor.exe index build --profile mxl
+CapybarasD2Editor.exe index status --profile vanilla
+CapybarasD2Editor.exe index build --profile vanilla
 ```
 
 ---
@@ -302,16 +306,107 @@ profile file that can't be read is an error (exit code 1).
 
 ---
 
+## mpq
+
+Read the files inside MPQ archives, either one archive or a whole profile.
+
+```
+mpq info                 (--mpq <file.mpq> | --profile <id|path.toml>)
+mpq list                 (--mpq <file.mpq> | --profile <id|path.toml>) [--filter S] [--limit N]
+mpq stat <path>          (--mpq <file.mpq> | --profile <id|path.toml>)
+mpq read <path>          (--mpq <file.mpq> | --profile <id|path.toml>) [--layer L]
+mpq extract <path>       (--mpq <file.mpq> | --profile <id|path.toml>) [--layer L] --out <file>
+```
+
+Give exactly one of `--mpq` and `--profile`:
+
+- `--mpq` reads that archive alone. It needs no `capybara\` folder or profile.
+- `--profile` reads through the profile's layers, saves folder included: the
+  highest layer that has a file wins, as in the editor.
+
+`<path>` is a game path such as `data\global\excel\skills.txt`. Case and the
+direction of the slashes don't matter.
+
+| Subcommand | What it prints |
+|---|---|
+| `info` | With `--mpq`: the archive's path, header format version, file count, hash and block table sizes, size on disk and whether it has a `(listfile)` (with its entry count). With `--profile`: one line per layer, highest priority first, tab-separated: index, name, kind (`folder` or `mpq`), path, file count and size. |
+| `list` | File paths, sorted, one per line. `--filter S` keeps paths containing S (ignoring case); `--limit N` prints at most N and notes on stderr how many there are. |
+| `stat` | With `--mpq`: size, compressed size, compression mask (`0x02 (zlib)`, `0x08 (pkware)`, `none`, ...) and block flags. With `--profile`: the winning layer, every layer that has the file, and the size. Exit code 1 when the file isn't found. |
+| `read` | The file's bytes on stdout and nothing else, for pipes and redirection. Exit code 1 when it isn't found. |
+| `extract` | Writes the file to `--out`, creating folders, and prints one confirmation line. |
+
+An archive can only be listed from its `(listfile)`. Without one, `list`
+prints nothing, explains why on stderr and exits with 0; `stat`, `read` and
+`extract` still work with the exact path. With `--profile`, `list` gathers
+names the same way [`maps`](#maps) does, so archives without a listfile are
+covered as far as their names are known.
+
+`--layer` (with `--profile` only) reads one layer instead of the winning
+one. It takes the layer's name or its index, both as `mpq info` prints them.
+
+`extract` never writes over the archive it reads. With `--profile` it also
+refuses to write inside any folder the profile reads from: the folders of its
+archives, its mod folders and its saves folder.
+
+In PowerShell, `>` may re-encode binary output; use `extract` there.
+
+### Examples
+
+```
+CapybarasD2Editor.exe mpq info --profile vanilla
+CapybarasD2Editor.exe mpq list --mpq "C:\Program Files (x86)\Diablo II\d2data.mpq" --filter excel
+CapybarasD2Editor.exe mpq read data\global\excel\skills.txt --profile vanilla > skills.txt
+CapybarasD2Editor.exe mpq extract data\global\excel\skills.txt --profile vanilla --layer d2data.mpq --out C:\work\skills.txt
+```
+
+---
+
 ## mcp
 
 ```
-mcp --profile <id|path.toml>
+mcp [--profile <id|path.toml> | --mpq <file.mpq>]
 ```
 
 Serves the Model Context Protocol over stdin/stdout (JSON-RPC 2.0, one
 message per line) so an AI assistant can edit maps with the editor's own
-logic. Nothing but protocol messages is written to stdout. Register it in an
-MCP client as the command `CapybarasD2Editor.exe mcp --profile vanilla`.
+logic and read game files. Nothing but protocol messages is written to
+stdout. Register it in an MCP client as the command
+`CapybarasD2Editor.exe mcp --profile vanilla`.
+
+It runs in one of three ways (`--profile` and `--mpq` together are a usage
+error):
+
+| Command | Tools | What the `mpq_*` tools read without an `mpq` argument |
+|---|---|---|
+| `mcp --profile <id>` | map, tile and MPQ tools | the profile's layers |
+| `mcp --mpq <file.mpq>` | MPQ tools | that archive (it must open, or the server doesn't start) |
+| `mcp` | MPQ tools | nothing: every call names an archive with `mpq` |
+
+Without a profile, calling a map or tile tool returns an error that says to
+start `mcp --profile <id>`.
+
+### MPQ tools
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `mpq_info` | `mpq?` | As `mpq info`: the archive's header and counts, or the profile's layers. |
+| `mpq_list` | `mpq?`, `filter?`, `offset?`, `limit?` | The total number of matches and one page of them (`limit` default 200, at most 10000). Says so when an archive has no `(listfile)`. |
+| `mpq_stat` | `path`, `mpq?` | Whether the file exists, then as `mpq stat`. |
+| `mpq_read` | `path`, `mpq?`, `layer?`, `encoding?`, `offset?`, `length?`, `line_offset?`, `max_lines?` | A header line (source, total size, encoding, slice, truncation and how to continue), then the content. |
+| `mpq_extract` | `path`, `out`, `mpq?`, `layer?` | Writes the file to `out`, with the same refusals as `mpq extract`; with a profile loaded its folders are protected even for an explicit `mpq`. A relative `out` starts at the server's working directory. |
+
+`mpq_read`'s `encoding` is `auto` (default: text when the file is valid UTF-8
+without NUL bytes, else base64), `text` or `utf8` (invalid bytes replaced),
+`base64` or `hex` (offsets, bytes and ASCII). `offset` is the first byte and
+`length` the most bytes returned: 262144 by default and at most 1048576, for
+hex 4096 and at most 65536. Text can also be paged by lines, so that big
+tables don't flood the assistant's context: `line_offset` (lines skipped,
+counted from `offset`) and `max_lines` (default 500, at most 5000).
+
+Tables with bytes above 127 (colour codes, for instance) are often not valid
+UTF-8 and need `encoding: "text"` to be read as text.
+
+### Map tools
 
 Tools: `list_maps`, `open_map`, `new_map`, `map_info`, `get_cells`, `paint`,
 `set_cell`, `copy_area`, `find_replace`, `reroll`, `resize_map`,
@@ -325,6 +420,30 @@ One map is open at a time; edits can be undone until the map is replaced.
 `CHANGED.txt` and records a history snapshot, exactly as the editor's Save
 does. The game folder is never written. A tool that fails returns a result
 marked `isError` with the reason.
+
+### Game data, sprites and diagnostics
+
+When started with `--profile`, the MCP server also exposes tools for querying
+tables, strings, sprites, binary formats and diagnostics (most accept an
+optional `mpq` path to inspect a standalone archive instead of the profile):
+
+- `mpq_grep {pattern, mpq?, path_filter?, extensions?, case_sensitive?, max_matches?, max_files?, context_chars?}`:
+  search text across files in an MPQ or profile overlay (skipping binary files).
+- `txt_columns {table, mpq?}` and `txt_query {table, mpq?, filter?, column_filters?, exact?, columns?, include_empty?, offset?, limit?}`:
+  inspect headers and query Diablo II Excel `.txt` tables (e.g. `skills`,
+  `monstats`, `levels`) as structured JSON rows, omitting empty cells by default.
+- `tbl_lookup {key?, keys?, id?, lang?, tbl?, mpq?}` and `tbl_search {query, field?, lang?, tbl?, mpq?, offset?, limit?}`:
+  resolve or reverse-search `.tbl` string tables in game priority order
+  (`patchstring.tbl` -> `expansionstring.tbl` -> `string.tbl`).
+- `inspect_sprite {path, mpq?}` and `render_sprite {path, mpq?, direction?, frame?, act?, palette?, render?, name?}`:
+  inspect `.dc6`, `.dcc` and `.cof` sprites (including `AnimData.d2` records)
+  and render a frame or composite COF animation frame to PNG.
+- `inspect_d2_file {path, mpq?, format?}`:
+  parse `.ds1`, `.dt1`, `.dc6`, `.dcc`, `.cof`, `.tbl`, `animdata.d2`, `.pal` /
+  `pal.dat`, `.pl2`, or `.txt` into structured JSON metadata.
+- `analyze_crash_log {path? | text?}` and `check_compat {map?, limit?}`:
+  parse and explain Diablo II `D2YYMMDD.txt` crash logs, and check a map's
+  tables, DT1s and placements for compatibility issues.
 
 ### Creating tiles
 
@@ -411,6 +530,6 @@ help [verb]
 ```
 
 Without a verb, prints an overview of all verbs and the exit codes. With a
-verb (`render`, `index`, `maps`, `profiles` or `help`), prints that verb's
-usage. The four spellings are the same command, and exit with 0. An unknown
+verb (`render`, `index`, `maps`, `profiles`, `mpq`, `mcp` or `help`), prints
+that verb's usage. The four spellings are the same command, and exit with 0. An unknown
 verb is a usage error.

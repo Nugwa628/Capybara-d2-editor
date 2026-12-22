@@ -374,6 +374,13 @@ impl MpqArchive {
         self.blocks.get(idx).map(|b| (b.file_size, b.flags))
     }
 
+    /// Bytes the file occupies in the archive (compressed size), from the block
+    /// table.
+    pub fn stored_size(&self, name: &str) -> Option<u32> {
+        let idx = self.find(name)?;
+        self.blocks.get(idx).map(|b| b.compressed_size)
+    }
+
     /// Compression mask byte of the file's first unit (0x08 for the IMPLODE
     /// flag); `None` for absent or uncompressed files. Diagnostics only.
     #[doc(hidden)]

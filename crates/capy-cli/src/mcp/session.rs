@@ -272,6 +272,17 @@ impl Session {
         })
     }
 
+    pub(super) fn overlay(&self) -> &Overlay {
+        &self.overlay
+    }
+
+    /// Every known file of the profile, sorted (the names `mpq list` prints).
+    pub(super) fn known_paths(&self) -> Result<Vec<GamePath>, String> {
+        let known = self.with_ctx(|ctx| names::known_names(ctx, &self.profile, &self.overlay));
+        let known = known.map_err(|e| format!("listing files: {}", fail_text(e)))?;
+        Ok(known.iter().cloned().collect())
+    }
+
     fn with_ctx<T>(&self, f: impl FnOnce(&mut Ctx<'_>) -> T) -> T {
         let (mut out, mut err) = (std::io::sink(), std::io::sink());
         let mut ctx = Ctx {

@@ -13,7 +13,8 @@ verbs:
   index     show or build the asset index of a profile
   maps      list the maps of a profile
   profiles  list the profiles in capybara\\profiles
-  mcp       serve map-editing tools over MCP (stdio) for AI assistants
+  mpq       list, inspect, read and extract files of MPQ archives
+  mcp       serve map-editing and MPQ tools over MCP (stdio) for AI assistants
   help      this text; `help <verb>` for one verb (also --help, -h, /?)
 
 Without a verb the editor starts. Game folders are never written to. The
@@ -68,15 +69,44 @@ const PROFILES: &str = "\
 profiles list
 
   Prints each profile in capybara\\profiles: id, game version (1.13c, 1.14d
-  or d2r), name. When the folder has no profile yet, vanilla.toml and mxl.toml
-  are written first for the installs found (the default locations and the
+  or d2r), name. When the folder has no profile yet, default profiles are written
+  first for the Diablo II and Median XL installs found (the default locations and the
   Diablo II registry key, read-only).";
 
+const MPQ: &str = "\
+mpq info                 (--mpq <file.mpq> | --profile <id|path.toml>)
+mpq list                 (--mpq <file.mpq> | --profile <id|path.toml>)
+                         [--filter S] [--limit N]
+mpq stat <path>          (--mpq <file.mpq> | --profile <id|path.toml>)
+mpq read <path>          (--mpq <file.mpq> | --profile <id|path.toml>) [--layer L]
+mpq extract <path>       (--mpq <file.mpq> | --profile <id|path.toml>) [--layer L]
+                         --out <file>
+
+  <path>     a game path such as data\\global\\excel\\skills.txt (case and
+             slash direction do not matter)
+  --mpq      read one archive; needs no capybara folder or profile
+  --profile  read through a profile's layers, the highest priority first
+  --layer    layer name or index (see mpq info); only with --profile
+
+  info     an archive's header and counts, or the profile's layers
+  list     sorted file names; an archive needs a (listfile) for this.
+           --filter keeps paths containing S (case-insensitive), --limit N
+           prints at most N
+  stat     size and compression, or the layers holding the file (exit 1 when
+           it is not found)
+  read     the file's bytes on stdout, nothing else
+  extract  writes the file to --out, creating its folders; never over the
+           archive or inside a folder the profile reads from";
+
 const MCP: &str = "\
-mcp --profile <id|path.toml>
+mcp [--profile <id|path.toml> | --mpq <file.mpq>]
 
   Serves the Model Context Protocol over stdin/stdout (JSON-RPC 2.0, one
-  message per line) so an AI assistant can edit maps. Tools: list_maps,
+  message per line) for an AI assistant.
+  Every mode has the MPQ tools: mpq_info, mpq_list, mpq_stat, mpq_read,
+  mpq_extract. They read the archive named by their `mpq` argument, else the
+  one of --mpq, else the profile's layers.
+  With --profile the assistant can also edit maps. Tools: list_maps,
   open_map, new_map, map_info, get_cells, paint, set_cell, copy_area,
   find_replace, reroll, resize_map, set_cell_flags, list_objects, add_object,
   edit_objects, undo, redo, check_map, render_map, save_map. One map is open
@@ -95,6 +125,7 @@ fn text_for(verb: &str) -> Option<&'static str> {
         "index" => Some(INDEX),
         "maps" => Some(MAPS),
         "profiles" => Some(PROFILES),
+        "mpq" => Some(MPQ),
         "mcp" => Some(MCP),
         "help" => Some(HELP),
         _ => None,

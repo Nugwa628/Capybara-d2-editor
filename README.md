@@ -60,8 +60,9 @@ credit for that design goes to its author; go check it out.
   `capybara\history\`.
 - **Median XL support.** Reads Median XL's split `medianxl-*.mpq` archives on
   top of its own base MPQs, and its compiled `.bin` tables (no `.txt` needed).
-- **Command line.** The same exe renders maps to PNG and lists maps and
-  profiles without opening a window. It works before the window has ever been
+- **Command line.** The same exe renders maps to PNG, lists maps and
+  profiles, and lists, reads and extracts files of MPQ archives (also as MCP
+  tools for AI assistants) without opening a window. It works before the window has ever been
   opened, because it writes the default profiles itself. See
   [docs/cli.md](docs/cli.md).
 - **Loading screen.** Diablo II's door-opening animation with a capybara in
@@ -109,7 +110,7 @@ Copy or zip the folder to move your whole setup.
 2. Start it. On the first run it creates `capybara\` and writes a profile for
    each install it finds: Diablo II in `C:\Program Files (x86)\Diablo II` or
    wherever its installer recorded it becomes the `vanilla` profile, and a
-   Median XL install it recognises becomes the `mxl` profile.
+   Median XL install it recognises becomes the Median XL profile.
 
    If your game is somewhere else, use **File > Add game install...** and
    pick its folder (see the [user guide](docs/user-guide.md#game-profiles)).
@@ -173,10 +174,59 @@ The game itself usually lives in a Wine prefix. On the first run the editor
 reads the Diablo II install path from the registry files of the prefixes it
 finds (`$WINEPREFIX`, `~/.wine`, the folders in `~/Games` that Lutris
 creates, Bottles' bottles and the Median XL launcher's `~/.d2launcher`) and
-writes the `vanilla` and `mxl` profiles from them. File names are matched
+writes the default profiles from them. File names are matched
 ignoring case, as the game does, so `D2DATA.MPQ` and `Data/Global/...` work.
 Anywhere else, use **Home > Add game...** and pick the folder that holds
 `d2data.mpq`.
+
+## AI assistants (MCP & agent skill)
+
+The same executable runs a stdio Model Context Protocol (MCP) server so AI
+coding assistants (Claude Code, Codex, T3 Code, and other MCP clients) can
+read MPQs, query `.txt` Excel tables and `.tbl` strings, inspect and render
+sprites, analyze crash logs, and edit `.ds1` maps and `.dt1` tiles without
+writing ad-hoc extraction scripts.
+
+Two server modes are supported (use `CapybarasD2Editor.exe` on Windows or
+`CapybarasD2Editor` on Linux):
+
+- **Full profile mode (`mcp --profile <id>`)** loads a configured game profile
+  (including `capybara/saves/<profile>` overrides) and exposes all MPQ, table,
+  sprite, diagnostic, and map/tile editing tools.
+- **Standalone MPQ mode (`mcp` or `mcp --mpq <file.mpq>`)** requires no game
+  profile; point it at a single `.mpq` archive or omit `--mpq` to inspect
+  archives passed per tool call.
+
+Add either (or both) to your MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "capybara": {
+      "command": "/path/to/CapybarasD2Editor",
+      "args": ["mcp", "--profile", "vanilla"]
+    },
+    "capybara-mpq": {
+      "command": "/path/to/CapybarasD2Editor",
+      "args": ["mcp", "--mpq", "/path/to/patch_d2.mpq"]
+    }
+  }
+}
+```
+
+### Agent skill (`d2-mpq`)
+
+The repository includes a ready-to-use agent skill at
+[skills/d2-mpq/SKILL.md](skills/d2-mpq/SKILL.md) that teaches AI assistants to
+use Capybara's MCP tools and CLI automatically for Diablo II tasks.
+
+- **Claude Code / Codex / T3 Code:** copy the `skills/d2-mpq` directory into
+  your skills folder (for example `~/.claude/skills/d2-mpq` or a project's
+  `.claude/skills/d2-mpq`), or point your assistant's skill loader at
+  `skills/d2-mpq/SKILL.md`.
+- Game folders are always read-only; any map or tile edits made through MCP
+  are written to `capybara/saves/<profile>` with `CHANGED.txt` and history
+  snapshots.
 
 ## Building from source
 
@@ -207,7 +257,7 @@ Capybara's D2 Editor owes its understanding of the file formats to Paul
 Siramy's win_ds1edit and Ben Ethington's DS1Edit. The map editor's interface,
 layout, themes, shortcuts and editing tools follow RoofooEvazan's
 [DS1 Studio](https://github.com/RoofooEvazan/ds1-studio). Its icon and loading screen
-come from the author's earlier MXL Capybara Editor. See [NOTICE](NOTICE) for
+come from the author's earlier Median XL Capybara Editor. See [NOTICE](NOTICE) for
 full credits and third-party licenses. Diablo II is the property of Blizzard
 Entertainment, and Median XL belongs to its authors. Neither game is
 distributed with this program; the loading screen's door animation and font

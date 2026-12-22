@@ -1,26 +1,65 @@
-//! `capy mcp --profile <id>`: a minimal Model Context Protocol server over
-//! stdio (JSON-RPC 2.0, one message per line): `initialize`, `ping`,
-//! `tools/list`, `tools/call`. Nothing else is advertised. Map edits go
+//! `capy mcp`: a minimal Model Context Protocol server over stdio (JSON-RPC
+//! 2.0, one message per line): `initialize`, `ping`, `tools/list`,
+//! `tools/call`. Nothing else is advertised. With a profile it serves the map
+//! tools and the MPQ tools; without one only the MPQ tools. Map edits go
 //! through `capy-edit`; saves go to `capybara\saves\<profile>` only.
 
+mod mpq;
 mod session;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
+use mpq::MpqTools;
 use serde_json::{Value, json};
 use session::{Content, Session};
 
 const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Capybara's D2 Editor edits Diablo II map presets (.ds1). Open a map with open_map (list_maps finds one) or new_map, look with get_cells / render_map, change it with paint, set_cell, copy_area, find_replace, reroll, resize_map, set_cell_flags, add_object, edit_objects, check it with check_map, and write it with save_map (into capybara\\saves\\<profile>; the game folder is never written). Edits can be undone with undo until the map is replaced. Cells are numbered from 0 at the map's top corner; x runs down-right, y down-left. Objects use sub-tiles: 5 per cell. New DT1 tiles: tile_template shows a shape's drawable area, create_tile (palette-indexed pixels) or import_tile_image (a picture) builds one into the open map's own DT1 (registered so the map loads it) or an own DT1 from new_dt1; list_own_tiles, inspect_tile and reshape_tile look at and change them.";
+const INSTRUCTIONS: &str = "Capybara's D2 Editor edits Diablo II map presets (.ds1). Open a map with open_map (list_maps finds one) or new_map, look with get_cells / render_map, change it with paint, set_cell, copy_area, find_replace, reroll, resize_map, set_cell_flags, add_object, edit_objects, check it with check_map, and write it with save_map (into capybara\\saves\\<profile>; the game folder is never written). Edits can be undone with undo until the map is replaced. Cells are numbered from 0 at the map's top corner; x runs down-right, y down-left. Objects use sub-tiles: 5 per cell. New DT1 tiles: tile_template shows a shape's drawable area, create_tile (palette-indexed pixels) or import_tile_image (a picture) builds one into the open map's own DT1 (registered so the map loads it) or an own DT1 from new_dt1; list_own_tiles, inspect_tile and reshape_tile look at and change them. Game files can be read directly: mpq_info, mpq_list, mpq_stat, mpq_read, mpq_extract and mpq_grep inspect archives or profile layers; txt_columns/txt_query query Excel .txt tables; tbl_lookup/tbl_search resolve .tbl strings; inspect_sprite/render_sprite inspect and render DC6/DCC/COF sprites; inspect_d2_file parses D2 binary headers; analyze_crash_log and check_compat diagnose crash logs and map compatibility.";
+
+const MPQ_INSTRUCTIONS: &str = "Capybara's D2 Editor, reading Diablo II MPQ archives. mpq_info summarises an archive, mpq_list finds files by name, mpq_stat checks one, mpq_read returns its contents (text by lines, or base64 or hex) and mpq_extract writes it to disk. Every tool takes mpq, the path of an .mpq file, unless the server was started with --mpq. Archives are never changed. Map editing needs a server started with `mcp --profile <id>`.";
+
+/// The profile of an editing server and its session, opened on first use.
+struct Editor {
+    root: PathBuf,
+    profile: d2_assets::Profile,
+    session: Option<Result<Session, String>>,
+}
+
+impl Editor {
+    /// The game data loads on the first call, so the handshake is instant.
+    fn session(&mut self) -> Result<&mut Session, String> {
+        let (root, profile) = (&self.root, &self.profile);
+        self.session
+            .get_or_insert_with(|| Session::new(root.clone(), profile.clone()))
+            .as_mut()
+            .map_err(|e| e.clone())
+    }
+}
+
+struct Server {
+    /// `None` without a profile: only the MPQ tools work then.
+    editor: Option<Editor>,
+    mpq: MpqTools,
+}
+
+impl Server {
+    fn tools(&self) -> Value {
+        let mut all = if self.editor.is_some() {
+            session::tools_json()
+        } else {
+            json!([])
+        };
+        if let (Some(all), Value::Array(more)) = (all.as_array_mut(), mpq::tools_json()) {
+            all.extend(more);
+        }
+        all
+    }
+}
 
 /// Handles one line; the reply line, or `None` for notifications.
-pub(crate) fn handle_line(
-    session: &mut Option<Result<Session, String>>,
-    make: &dyn Fn() -> Result<Session, String>,
-    line: &str,
-) -> Option<String> {
+fn handle_line(server: &mut Server, line: &str) -> Option<String> {
     let msg: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(_) => {
@@ -61,27 +100,39 @@ pub(crate) fn handle_line(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "capybara", "title": "Capybara's D2 Editor", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": INSTRUCTIONS,
+                "instructions": if server.editor.is_some() { INSTRUCTIONS } else { MPQ_INSTRUCTIONS },
             }))
         }
         "ping" => reply(json!({})),
-        "tools/list" => reply(json!({"tools": session::tools_json()})),
+        "tools/list" => reply(json!({"tools": server.tools()})),
         "tools/call" => {
-            // The game data loads on the first call, so the handshake is instant.
-            if session.is_none() {
-                *session = Some(make());
-            }
-            let s = match session.as_mut() {
-                Some(Ok(s)) => s,
-                Some(Err(e)) => return error(-32603, e.clone()),
-                None => return error(-32603, "no session".into()),
-            };
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let result = match s.call(name, &args) {
+            let called = if mpq::is_tool(name) {
+                server.mpq.call(name, &args, server.editor.as_mut())
+            } else if let Some(editor) = server.editor.as_mut() {
+                let session = match editor.session() {
+                    Ok(session) => session,
+                    Err(e) => return error(-32603, e),
+                };
+                // A map tool may save new files.
+                server.mpq.forget_names();
+                session.call(name, &args)
+            } else if session::tools_json()
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|t| t["name"] == name))
+            {
+                Err(format!(
+                    "{name} needs a game profile: start the server with `mcp --profile <id>` \
+                     (this one only reads MPQ archives)."
+                ))
+            } else {
+                Err(format!("Unknown tool {name:?}."))
+            };
+            let result = match called {
                 Ok(parts) => {
                     let content: Vec<Value> = parts
                         .into_iter()
@@ -101,16 +152,42 @@ pub(crate) fn handle_line(
     }
 }
 
-/// Serves MCP on `input`/`output` until `input` ends. `profile` is already
-/// loaded by the caller.
+/// Serves the map and MPQ tools on `input`/`output` until `input` ends.
+/// `profile` is already loaded by the caller.
 pub fn serve(
     root: PathBuf,
     profile: d2_assets::Profile,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> std::io::Result<()> {
-    let make = move || Session::new(root.clone(), profile.clone());
-    let mut session: Option<Result<Session, String>> = None;
+    let server = Server {
+        editor: Some(Editor {
+            root,
+            profile,
+            session: None,
+        }),
+        mpq: MpqTools::new(None),
+    };
+    run(server, input, output)
+}
+
+/// Serves only the MPQ tools, with no profile and no `capybara\\` folder.
+/// `mpq` is the archive they read when a call names none; it must open.
+pub fn serve_mpq(
+    mpq: Option<PathBuf>,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> std::io::Result<()> {
+    let mut tools = MpqTools::new(mpq);
+    tools.open_default().map_err(std::io::Error::other)?;
+    let server = Server {
+        editor: None,
+        mpq: tools,
+    };
+    run(server, input, output)
+}
+
+fn run(mut server: Server, input: &mut dyn BufRead, output: &mut dyn Write) -> std::io::Result<()> {
     let mut line = String::new();
     loop {
         line.clear();
@@ -121,7 +198,7 @@ pub fn serve(
         if l.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_line(&mut session, &make, l) {
+        if let Some(reply) = handle_line(&mut server, l) {
             writeln!(output, "{reply}")?;
             output.flush()?;
         }

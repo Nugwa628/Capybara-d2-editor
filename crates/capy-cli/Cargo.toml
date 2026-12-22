@@ -22,6 +22,9 @@ toml.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 proptest.workspace = true
+# For the synthetic MPQ writer shared with d2-assets' tests.
+flate2.workspace = true
+bzip2.workspace = true
 
 [lints]
 workspace = true

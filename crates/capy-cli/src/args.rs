@@ -40,6 +40,43 @@ pub struct RenderArgs {
     pub out: PathBuf,
 }
 
+/// Where `mpq` and `mcp` read from: `--mpq <file>` or `--profile <id|path>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceArg {
+    Mpq(PathBuf),
+    Profile(OsString),
+}
+
+/// The `mpq` subcommand and what only it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MpqAction {
+    Info,
+    List {
+        filter: Option<String>,
+        limit: Option<usize>,
+    },
+    Stat {
+        path: String,
+    },
+    Read {
+        path: String,
+        /// Layer name or index; only with `--profile`.
+        layer: Option<String>,
+    },
+    Extract {
+        path: String,
+        layer: Option<String>,
+        out: PathBuf,
+    },
+}
+
+/// `mpq <subcommand> ...`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MpqArgs {
+    pub from: SourceArg,
+    pub action: MpqAction,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Render(RenderArgs),
@@ -54,13 +91,28 @@ pub enum Command {
         filter: Option<String>,
     },
     ProfilesList,
+    /// `None` serves the MPQ tools with no default archive.
     Mcp {
-        profile: OsString,
+        from: Option<SourceArg>,
     },
+    Mpq(MpqArgs),
     Help(Option<String>),
 }
 
-pub const VERBS: [&str; 6] = ["render", "index", "maps", "profiles", "mcp", "help"];
+impl Command {
+    /// Whether the command works with the `capybara\` folder and its
+    /// profiles.
+    pub fn uses_home(&self) -> bool {
+        match self {
+            Command::Help(_) => false,
+            Command::Mpq(args) => matches!(args.from, SourceArg::Profile(_)),
+            Command::Mcp { from } => matches!(from, Some(SourceArg::Profile(_))),
+            _ => true,
+        }
+    }
+}
+
+pub const VERBS: [&str; 7] = ["render", "index", "maps", "profiles", "mpq", "mcp", "help"];
 
 /// First arguments that mean `help` (compared case-insensitively).
 pub const HELP_ALIASES: [&str; 4] = ["help", "--help", "-h", "/?"];
@@ -83,7 +135,7 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, UsageError> {
     // `render --help` (any help alias after a real verb) is that verb's help.
     let is_verb = matches!(
         verb.as_str(),
-        "render" | "index" | "maps" | "profiles" | "mcp"
+        "render" | "index" | "maps" | "profiles" | "mpq" | "mcp"
     );
     let asks_help = rest.iter().any(|a| {
         a.to_str()
@@ -97,6 +149,7 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, UsageError> {
         "index" => parse_index(rest).map(Some),
         "maps" => parse_maps(rest).map(Some),
         "profiles" => parse_profiles(rest).map(Some),
+        "mpq" => parse_mpq(rest).map(Some),
         "mcp" => parse_mcp(rest).map(Some),
         _ => Ok(None),
     }
@@ -409,15 +462,94 @@ fn parse_help(args: &[OsString]) -> Result<Command, UsageError> {
     }
 }
 
+/// `--mpq` or `--profile`, when one is given.
+fn take_source(verb: &'static str, p: &mut Parsed) -> Result<Option<SourceArg>, UsageError> {
+    match (p.take("mpq"), p.take("profile")) {
+        (Some(_), Some(_)) => Err(usage(verb, "give --mpq or --profile, not both")),
+        (Some(mpq), None) => Ok(Some(SourceArg::Mpq(PathBuf::from(mpq)))),
+        (None, Some(profile)) => Ok(Some(SourceArg::Profile(profile))),
+        (None, None) => Ok(None),
+    }
+}
+
+fn parse_mpq(args: &[OsString]) -> Result<Command, UsageError> {
+    const V: &str = "mpq";
+    const SUBCOMMANDS: &str = "info, list, stat, read or extract";
+    let mut p = split(
+        V,
+        args,
+        &["mpq", "profile", "filter", "limit", "layer", "out"],
+    )?;
+    let Some((sub, rest)) = p.positionals.split_first() else {
+        return Err(usage(V, format!("missing subcommand ({SUBCOMMANDS})")));
+    };
+    let sub = sub.to_string_lossy().to_ascii_lowercase();
+    let (allowed, takes_path): (&[&str], bool) = match sub.as_str() {
+        "info" => (&[], false),
+        "list" => (&["filter", "limit"], false),
+        "stat" => (&[], true),
+        "read" => (&["layer"], true),
+        "extract" => (&["layer", "out"], true),
+        _ => {
+            return Err(usage(
+                V,
+                format!("unknown subcommand {sub:?} ({SUBCOMMANDS})"),
+            ));
+        }
+    };
+    let path = match (takes_path, rest) {
+        (false, []) => String::new(),
+        (true, [path]) => path
+            .to_str()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| usage(V, "<path> must be a non-empty game path in valid UTF-8"))?
+            .to_owned(),
+        (true, []) => return Err(usage(V, "missing <path>")),
+        (false, [extra, ..]) | (true, [_, extra, ..]) => {
+            return Err(usage(
+                V,
+                format!("unexpected argument {:?}", extra.to_string_lossy()),
+            ));
+        }
+    };
+    if let Some((name, _)) = p
+        .flags
+        .iter()
+        .find(|(n, _)| !matches!(n.as_str(), "mpq" | "profile") && !allowed.contains(&n.as_str()))
+    {
+        return Err(usage(V, format!("--{name} does not apply to mpq {sub}")));
+    }
+    let from = take_source(V, &mut p)?.ok_or_else(|| usage(V, "missing --mpq or --profile"))?;
+    let layer = p.take_str(V, "layer")?;
+    if layer.is_some() && matches!(from, SourceArg::Mpq(_)) {
+        return Err(usage(V, "--layer needs --profile, not --mpq"));
+    }
+    let action = match sub.as_str() {
+        "info" => MpqAction::Info,
+        "list" => MpqAction::List {
+            filter: p.take_str(V, "filter")?,
+            limit: p.take_u32(V, "limit")?.map(|n| n as usize),
+        },
+        "stat" => MpqAction::Stat { path },
+        "read" => MpqAction::Read { path, layer },
+        _ => MpqAction::Extract {
+            path,
+            layer,
+            out: PathBuf::from(p.require(V, "out")?),
+        },
+    };
+    Ok(Command::Mpq(MpqArgs { from, action }))
+}
+
 fn parse_mcp(args: &[OsString]) -> Result<Command, UsageError> {
     const V: &str = "mcp";
-    let mut p = split(V, args, &["profile"])?;
+    let mut p = split(V, args, &["profile", "mpq"])?;
     if let Some(extra) = p.positionals.first() {
         return Err(usage(
             V,
             format!("unexpected argument {:?}", extra.to_string_lossy()),
         ));
     }
-    let profile = p.require(V, "profile")?;
-    Ok(Command::Mcp { profile })
+    let from = take_source(V, &mut p)?;
+    Ok(Command::Mcp { from })
 }
