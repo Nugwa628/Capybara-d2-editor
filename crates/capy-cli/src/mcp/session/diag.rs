@@ -577,7 +577,7 @@ pub(super) fn tools_json() -> Value {
     json!([
         t(
             "analyze_crash_log",
-            "Parse a Diablo II crash log (D2YYMMDD.txt) from a file path or inline text and explain each crash in plain language, cross-referencing Levels.txt EntryFile names from the profile when available. Provide either path or text (not both).",
+            "Parse a Diablo II crash log (D2YYMMDD.txt) from a file path or inline text and explain each crash in plain language, cross-referencing Levels.txt EntryFile names from the profile when available. Address and source-line rules come from 1.13c (treat as a lead to check on other patches). Provide either path or text (not both).",
             json!({
                 "path":{"type":"string","description":"Path on disk to a Diablo II crash log file (up to 8 MiB)."},
                 "text":{"type":"string","description":"Inline crash log text (up to 8 MiB)."}

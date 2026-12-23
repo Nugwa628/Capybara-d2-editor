@@ -479,7 +479,7 @@ impl Session {
 pub(super) fn tools_json() -> Value {
     json!([{
         "name": "inspect_d2_file",
-        "description": "Parse a Diablo II binary or data file from the profile overlay, a standalone .mpq archive, or disk into structured JSON metadata (supports ds1, dt1, dc6, dcc, cof, tbl, animdata, pal, pl2, txt, and raw unknown files).",
+        "description": "Parse a Diablo II binary or data file from the profile overlay, a standalone .mpq archive, or disk into structured JSON metadata (supports ds1, dt1 v7 [the six older v4.1 files are unsupported], dc6, dcc, cof, tbl, animdata, pal, pl2, txt, and raw unknown files).",
         "inputSchema": {
             "type": "object",
             "properties": {

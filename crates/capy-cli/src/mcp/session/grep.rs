@@ -25,6 +25,7 @@ const MAX_MAX_FILES: i64 = 5000;
 const DEFAULT_CONTEXT_CHARS: usize = 160;
 const MAX_CONTEXT_CHARS: i64 = 1000;
 const MAX_ROW_LABEL_CHARS: usize = 120;
+const MAX_UNREADABLE_SAMPLES: usize = 10;
 
 #[derive(Serialize)]
 struct GrepMatch {
@@ -41,6 +42,9 @@ struct GrepOutput {
     pattern: String,
     files_scanned: usize,
     files_matched: usize,
+    files_unreadable: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unreadable_files: Vec<String>,
     total_matches: usize,
     truncated: bool,
     matches: Vec<GrepMatch>,
@@ -85,11 +89,14 @@ impl Session {
             }
             state.files_attempted += 1;
 
-            let Ok(Some(bytes)) = self.overlay.read_bytes(path) else {
-                continue;
-            };
-            if state.scan_file(path.as_str(), &bytes, opts) {
-                break;
+            match self.overlay.read_bytes(path) {
+                Ok(Some(bytes)) => {
+                    if state.scan_file(path.as_str(), &bytes, opts) {
+                        break;
+                    }
+                }
+                Ok(None) => continue,
+                Err(e) => state.record_unreadable(path.as_str(), &e.to_string()),
             }
         }
 
@@ -133,11 +140,14 @@ fn grep_mpq(mpq_path: &str, opts: &GrepOptions) -> Result<GrepOutput, String> {
         {
             continue;
         }
-        let Ok(Some(bytes)) = archive.read(&raw_name) else {
-            continue;
-        };
-        if state.scan_file(&raw_name, &bytes, opts) {
-            break;
+        match archive.read(&raw_name) {
+            Ok(Some(bytes)) => {
+                if state.scan_file(&raw_name, &bytes, opts) {
+                    break;
+                }
+            }
+            Ok(None) => continue,
+            Err(e) => state.record_unreadable(&raw_name, &e.to_string()),
         }
     }
 
@@ -148,6 +158,8 @@ struct SearchState {
     files_attempted: usize,
     files_scanned: usize,
     files_matched: usize,
+    files_unreadable: usize,
+    unreadable_files: Vec<String>,
     truncated: bool,
     matches: Vec<GrepMatch>,
 }
@@ -158,8 +170,17 @@ impl SearchState {
             files_attempted: 0,
             files_scanned: 0,
             files_matched: 0,
+            files_unreadable: 0,
+            unreadable_files: Vec::new(),
             truncated: false,
             matches: Vec::with_capacity(opts.max_matches.min(64)),
+        }
+    }
+
+    fn record_unreadable(&mut self, display_path: &str, err: &str) {
+        self.files_unreadable += 1;
+        if self.unreadable_files.len() < MAX_UNREADABLE_SAMPLES {
+            self.unreadable_files.push(format!("{display_path}: {err}"));
         }
     }
 
@@ -214,6 +235,8 @@ impl SearchState {
             pattern,
             files_scanned: self.files_scanned,
             files_matched: self.files_matched,
+            files_unreadable: self.files_unreadable,
+            unreadable_files: self.unreadable_files,
             total_matches,
             truncated: self.truncated,
             matches: self.matches,

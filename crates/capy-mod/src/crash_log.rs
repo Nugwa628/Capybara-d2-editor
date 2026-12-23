@@ -281,6 +281,9 @@ fn hex(n: Option<u64>) -> String {
 
 /// What a crash means for a map maker. `levels_with_entry` names the levels
 /// whose EntryFile is a given image name.
+///
+/// The rules that match by fault address or source line come from Diablo II
+/// 1.13c; on other patches they should be treated as a lead to check.
 pub fn explain_crash(c: &Crash, levels_with_entry: Option<&LevelsWithEntry<'_>>) -> Explanation {
     let where_ = match (&c.module, c.address) {
         (None, Some(a)) => format!("at address {}, outside the game's code", hex(Some(a))),
@@ -391,9 +394,11 @@ pub fn explain_crash(c: &Crash, levels_with_entry: Option<&LevelsWithEntry<'_>>)
             detail: "Only the game's five towns may have AutoMap 1 in LvlPrest.txt; for any other level the game stops while entering it. Set AutoMap to 0 (the compatibility check offers it).".into(),
         };
     }
-    // D2Lang stops at start-up when a string table's checksum doesn't match.
-    if module_lc.contains("d2lang")
-        || (halt && c.line == Some(208) && c.address.is_some_and(|a| a < 0x0100_0000))
+    // 1.13c D2Lang: line 208 is the checksum check, 226 and 227 the entry
+    // offset checks after it. Other D2Lang halts/exceptions aren't about .tbl.
+    if halt
+        && ((module_lc.contains("d2lang") && matches!(c.line, Some(208 | 226 | 227)))
+            || (c.line == Some(208) && c.address.is_some_and(|a| a < 0x0100_0000)))
     {
         return Explanation {
             known: true,
@@ -472,5 +477,37 @@ pub fn explain_crash(c: &Crash, levels_with_entry: Option<&LevelsWithEntry<'_>>)
                 String::new()
             }
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d2lang_only_blames_string_table_on_tbl_check_halts() {
+        let base = Crash {
+            time: String::new(),
+            kind: CrashKind::Halt,
+            what: "Unrecoverable internal error".into(),
+            module: Some("D2Lang.dll".into()),
+            offset: None,
+            line: None,
+            address: Some(0x6fc0_1234),
+            failed_files: Vec::new(),
+        };
+        for line in [208, 226, 227] {
+            let mut c = base.clone();
+            c.line = Some(line);
+            assert_eq!(explain_crash(&c, None).cause, Cause::StringTable);
+        }
+        let mut other_halt = base.clone();
+        other_halt.line = Some(500);
+        assert_eq!(explain_crash(&other_halt, None).cause, Cause::Unknown);
+
+        let mut exc = base;
+        exc.kind = CrashKind::Exception;
+        exc.what = "ACCESS_VIOLATION".into();
+        assert_eq!(explain_crash(&exc, None).cause, Cause::Unknown);
     }
 }

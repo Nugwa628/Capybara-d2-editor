@@ -526,6 +526,8 @@ fn standalone_mpq_grep_and_missing_listfile_error() {
     let ok = grep_json(&replies[0]);
     assert_eq!(ok["files_scanned"], 2);
     assert_eq!(ok["files_matched"], 2);
+    assert_eq!(ok["files_unreadable"], 0);
+    assert!(ok.get("unreadable_files").is_none());
     assert_eq!(ok["total_matches"], 2);
     assert_eq!(ok["truncated"], false);
     let matches = ok["matches"].as_array().unwrap();
